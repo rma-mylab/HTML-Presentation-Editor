@@ -203,6 +203,18 @@ test('01 初期画面・ファイル選択・ドラッグ＆ドロップ', async
   assert.equal(await field(page, 'fileName').innerText(), 'sample.html');
   assert.equal(await field(page, 'live').isChecked(), true);
   await screenshot(page, '01-initial');
+  const sample = await source(page);
+  await staticPage(page,1,3);
+  assert.equal(await field(page,'pagePrev').isDisabled(),true);
+  assert.equal(await preview(page).locator('#sample-nav').isHidden(),true);
+  await click(page,'pageNext');await staticPage(page,2,3);
+  assert.equal(await preview(page).locator('#results table').isVisible(),true);
+  assert.equal(await preview(page).locator('#results img').isVisible(),true);
+  await click(page,'pageNext');await staticPage(page,3,3);
+  assert.equal(await field(page,'pageNext').isDisabled(),true);
+  await click(page,'pagePrev');await staticPage(page,2,3);
+  assert.equal(await source(page),sample);
+  await history(page,0,0);
   await openFile(page);
   const raw = await fs.readFile(fixture, 'utf8');
   assert.equal(await source(page), raw);
