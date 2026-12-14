@@ -543,6 +543,8 @@ test('12 コードの自動反映・IME待機・履歴集約・不正コード�
   await field(page, 'codePanel').locator('summary').click();
   const code = field(page, 'code');
   const raw = await source(page);
+  // Hold only Date.now for the history window; the real debounce timer still runs.
+  await page.clock.setFixedTime(new Date());
   await field(page, 'codeLive').check();
   await code.dispatchEvent('compositionstart');
   await code.fill(raw.replace('<h1>業務改善', '<h1>にほんご'));
