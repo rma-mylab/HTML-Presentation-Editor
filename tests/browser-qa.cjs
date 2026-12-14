@@ -543,6 +543,8 @@ test('12 コードの自動反映・IME待機・履歴集約・不正コード�
   await field(page, 'codePanel').locator('summary').click();
   const code = field(page, 'code');
   const raw = await source(page);
+  // Hold only Date.now for the history window; the real debounce timer still runs.
+  await page.clock.setFixedTime(new Date());
   await field(page, 'codeLive').check();
   await code.dispatchEvent('compositionstart');
   await code.fill(raw.replace('<h1>業務改善', '<h1>にほんご'));
@@ -3968,6 +3970,64 @@ async function staticPage(page,index,count) {
 }
 const pageCss='<style>.slide{display:none;min-height:320px;padding:16px}.slide.on{display:flex;flex-direction:column;gap:8px}@media print{.slide{display:block}}</style>';
 const staticDeck=(second,css=pageCss)=>html(css+'<main id="deck"><section class="slide"><p id="p1">1枚目</p></section><section class="slide">'+second+'</section><section class="slide"><p id="p3">3枚目</p></section></main>');
+
+test('I28 ページ番号の直接指定とソースからのプレビュー表示 #32',async page=>{
+  const raw=await source(page);
+  await staticPage(page,1,3);
+  const byNumber=async value=>{
+    const dialog=page.waitForEvent('dialog');
+    const submit=field(page,'pageNumber').press('Enter');
+    const prompt=await dialog;assert.equal(prompt.type(),'prompt');
+    if(value===null)await prompt.dismiss();else await prompt.accept(value);
+    await submit;
+  };
+  for(const bad of ['0','4','2.1','2e0',null]){await byNumber(bad);await staticPage(page,1,3)}
+  await byNumber('３');await staticPage(page,3,3);
+  await byNumber('1');await staticPage(page,1,3);
+  await field(page,'codePanel').locator('summary').click();
+  const box=field(page,'code');
+  const jump=async (word,last=false)=>{
+    const s=await box.inputValue(),i=last?s.lastIndexOf(word):s.indexOf(word);
+    assert.ok(i>=0);
+    await box.evaluate((e,i)=>{e.focus();e.setSelectionRange(i,i)},i+1);
+    await click(page,'previewCode');
+    await page.waitForFunction(()=>!pageRequest);
+    assert.equal(await box.evaluate(e=>e.selectionStart),i+1);
+  };
+  for(const [n,text] of [[2,'改善結果を比べる'],[3,'次の取り組み']]){
+    // Observe before clicking; the short highlight may expire on slow runners.
+    const f=await frame(page);
+    await f.evaluate(()=>{
+      window.qaMarkSeen=false;
+      const observer=new MutationObserver(()=>{
+        if(Array.from(document.querySelectorAll('hpe-mark')).some(m=>m.style.display==='block'&&m.style.outlineWidth==='3px')){
+          window.qaMarkSeen=true;observer.disconnect();
+        }
+      });
+      observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['style']});
+    });
+    await jump(text);await staticPage(page,n,3);
+    await status(page,'codeStatus',/強調/);
+    await f.waitForFunction(()=>window.qaMarkSeen);
+  }
+  await jump('<style>');await status(page,'codeStatus',/特定できません/);await staticPage(page,3,3);
+  await box.fill(raw+' ');await jump('改善結果を比べる');await status(page,'codeStatus',/未反映/);
+  assert.equal(await box.inputValue(),raw+' ');await staticPage(page,3,3);
+  await click(page,'codeDiscard');
+  await history(page,0,0);assert.equal(await source(page),raw);
+  const deck=staticDeck('<p hidden>非表示の文章</p><p>通常の文章</p>');
+  await paste(page,deck);await staticPage(page,1,3);
+  await jump('非表示の文章');await status(page,'codeStatus',/非表示/);await staticPage(page,1,3);
+  const long=html('<p>同じ文章</p><div style="height:4500px"></div><p>同じ文章</p><script>void 0</script>');
+  await paste(page,long);
+  await jump('同じ文章',true);await status(page,'codeStatus',/強調/);
+  const f=await frame(page);
+  assert.ok(await f.evaluate(()=>scrollY>3000));
+  await jump('void');await status(page,'codeStatus',/特定できません/);
+  await jump('同じ文章');assert.equal(await f.evaluate(()=>scrollY),0);
+  await history(page,0,0);assert.deepEqual(await download(page,'pasted-edited.html'),Buffer.from(long));
+  await trusted(page);await jump('同じ文章');await status(page,'codeStatus',/JSを停止/);
+});
 
 test('I25 コード反映時の縦長資料・入力位置とページの保持',async page=>{
   let raw=html(Array.from({length:320},(_,i)=>'<p>資料'+i+'</p>').join('\n'));
