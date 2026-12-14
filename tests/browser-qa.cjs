@@ -652,7 +652,7 @@ test('14b 原本との差分・繰り返し・画像・Undo', async page => {
   assert.equal(await page.locator('#diffParts details').count(),0);
   await status(page,'diffBefore',/^変更なし$/);
   await click(page,'diffClose');
-  const img=raw.replace('</body>','<img alt="例" src="data:image/png;base64,'+'A'.repeat(2400)+'"></body>');
+  const img=raw.replace('</body>','<img alt="例" src="data:image/png;base64,'+'A'.repeat(24000)+'"></body>');
   await edit(img);
   await click(page,'diff');
   assert.doesNotMatch(await field(page,'diffDialog').innerText(),/A{100}/);
