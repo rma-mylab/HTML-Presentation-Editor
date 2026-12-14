@@ -1223,6 +1223,9 @@ test('31 画像の差し替え・比率を維持した幅と高さ・保存と�
   await status(page, 'selKindText', /画像/);
   await chooseImage(page, replacement, 'replacement.png');
   await field(page, 'imageSize').fill('150');
+  const expectedBytes = Buffer.byteLength(raw.replace(originalImage, replacement).replace("opacity:.8'", "opacity:.8; width: 150px; height: auto; aspect-ratio: auto;'"));
+  await status(page, 'imageBudget', new RegExp('反映後のHTML：' + expectedBytes.toLocaleString('ja-JP') + ' B'));
+  assert.equal(await source(page), raw);
   await click(page, 'save');
   await status(page, 'status', /未反映の入力/);
   const position = () => frame(page).then(f => f.evaluate(() => window.scrollY));
@@ -1290,6 +1293,7 @@ test('32 画像形式・デコード・埋め込み後の容量上限', async (p
   await target.click();
   await status(page, 'selKindText', /画像/);
   await chooseImage(page, await imageData(page, 'image/jpeg', 500, 500), 'large.jpg');
+  await status(page, 'imageBudget', /20MiB超/);
   await click(page, 'imageApply');
   await status(page, 'imageStatus', /20MiB/);
   assert.equal(await source(page), nearLimit);

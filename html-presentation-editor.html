@@ -565,6 +565,8 @@ body[data-design-dirty] #stylePanel .actLabel,body[data-image-dirty] #imagePanel
    <div class="cardHead" id="imageHead"><svg class="ic" aria-hidden="true"><use href="#i-image"/></svg>画像<span class="badge" data-for="image">未反映</span></div>
    <fieldset id="imageFields" disabled>
     <div class="fld"><span class="lab">差し替え（PNG・JPEG・WebP）</span><div class="pickRow"><button id="imagePick" type="button"><svg class="ic" aria-hidden="true"><use href="#i-image"/></svg>画像ファイルを選ぶ</button><span id="imageFileName">未選択</span></div><input id="imageFile" class="sr" type="file" tabindex="-1" aria-label="差し替える画像ファイル" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"></div>
+    <p class="msg">表示サイズだけを変えても、画像データの容量は減りません。</p>
+    <p id="imageBudget" class="msg" role="status"></p>
     <h3 class="grpTitle">大きさ（縦横比を維持）</h3>
     <div class="styleGrid">
      <label class="fld"><span class="lab">合わせる辺</span><select id="imageAxis"><option value="width">幅に合わせる</option><option value="height">高さに合わせる</option></select></label>
@@ -2027,7 +2029,7 @@ function patchDesign(s,index,oldText,pairs){
    if(!accepted||probe.style.getPropertyValue(property)!==accepted||probe.style.getPropertyPriority(property))throw Error('CSS指定が競合しています。コード編集をご利用ください。');
   }
  }
- function patchLocatedAttributes(s,target,changesFor){
+ function patchLocatedAttributes(s,target,changesFor,measureOnly=false){
   const doc=parse(s),base=all(doc)[target.index];
   const error='開始タグを安全に特定できません。要素を選び直してください。';
   if(target.source!==s||targetKind(base)!==target.kind||base.localName!==target.tag)throw Error(error);
@@ -2051,6 +2053,7 @@ function patchDesign(s,index,oldText,pairs){
   let next='',offset=0;
   for(const {from,to,replacement} of edits){next+=s.slice(offset,from)+replacement;offset=to}
   next+=s.slice(offset);
+  if(measureOnly)return utf8.encode(next).length;
   checkHtmlSize(next,editSizeError);
   const after=parse(next);
   const old=Object.fromEntries(changes.map(([name])=>[name,base.getAttribute(name)]));
@@ -2077,6 +2080,7 @@ function patchDesign(s,index,oldText,pairs){
  function imageDirty(){const size=$('imageSize');return !!$('imageFile').files.length||size.value!==''||size.validity.badInput}
  function clearImage(){
   if(imageDirty())imageDraftVersion++;
+  imageInput=null;clearTimeout(imageBudgetTimer);$('imageBudget').textContent='';
   imageReading=null;$('imageFile').value='';$('imageSize').value='';$('imageAxis').value='width';$('imageStatus').textContent='';
  }
  async function readImageFile(file){
@@ -2092,22 +2096,13 @@ function patchDesign(s,index,oldText,pairs){
   for(let offset=0;offset<bytes.length;offset+=16384)parts.push(String.fromCharCode(...bytes.subarray(offset,offset+16384)));
   return 'data:image/'+mime+';base64,'+btoa(parts.join(''));
  }
- async function applyImage(){
-  if(selected?.kind!=='image'||!ready||pending||codeDirty()||imageReading||!imageDirty())return;
-  const request={target:selected,before:source,session,loadEpoch};
-  const file=$('imageFile').files[0], axis=$('imageAxis').value, size=$('imageSize');
-  imageReading=request;
-  refreshEditState();
-  try{
-   if(size.validity.badInput||!['width','height'].includes(axis))throw Error('画像のサイズを確認してください。');
-   const value=designValue(['imageSize',axis,'number',1,10000,'px'],size.value);
+ let imageInput=null,imageBudgetTimer;
+ function imageSource(file){
+  if(imageInput?.file!==file)imageInput={file,read:readImageFile(file)};
+  return imageInput.read;
+ }
+ function imagePatch(src,axis,value,measureOnly=false){
    const other=axis==='width'?'height':'width';
-   $('imageStatus').textContent='画像を確認中…';
-   const src=file?await readImageFile(file):null;
-   if(imageReading!==request)return;
-   if(selected!==request.target||source!==request.before||session!==request.session||loadEpoch!==request.loadEpoch||pending||codeDirty()){
-    throw Error('読み込み中に資料が変化したため中止しました。');
-   }
    let style=null,old;
    const patch=patchLocatedAttributes(source,selected,base=>{
     old={src:base.getAttribute('src'),style:base.getAttribute('style')};
@@ -2118,7 +2113,48 @@ function patchDesign(s,index,oldText,pairs){
      style=change[1];changes.push(change);
     }
     return changes;
-   });
+   },measureOnly);
+   return {patch,style,old};
+ }
+ function byteLabel(n){return n.toLocaleString('ja-JP')+' B（'+(n/MIB).toFixed(2)+' MiB）'}
+ function imageBudgetLabel(bytes){
+  const warning=bytes>MAX?'保護用上限20MiB超。より小さな画像を選んでください。':bytes>SIZE_WARNING?
+   (bytes>TRIAL_SIZE?'試行目安10 MiB超。':'3 MiB超。')+'編集が遅くなったり、元に戻せる回数が減ることがあります。':'';
+  return '反映後のHTML：'+byteLabel(bytes)+' '+warning;
+ }
+ function updateImageBudget(){
+  clearTimeout(imageBudgetTimer);
+  const file=$('imageFile').files[0],out=$('imageBudget'),version=imageDraftVersion,target=selected;
+  out.textContent=file?'容量を確認中…':'';
+  if(!file){imageInput=null;return}
+  imageBudgetTimer=setTimeout(async()=>{
+   try{
+    const src=await imageSource(file);
+    if(version!==imageDraftVersion||target!==selected)return;
+    const axis=$('imageAxis').value,size=$('imageSize');
+    if(!size.validity.valid)throw Error('画像のサイズを確認してください。');
+    const value=designValue(['imageSize',axis,'number',1,10000,'px'],size.value);
+    const bytes=imagePatch(src,axis,value,true).patch;
+    out.textContent='選択画像：'+byteLabel(file.size)+' ／ '+imageBudgetLabel(bytes);
+   }catch(e){if(version===imageDraftVersion&&target===selected)out.textContent=e.message}
+  },120);
+ }
+ async function applyImage(){
+  if(selected?.kind!=='image'||!ready||pending||codeDirty()||imageReading||!imageDirty())return;
+  const request={target:selected,before:source,session,loadEpoch};
+  const file=$('imageFile').files[0], axis=$('imageAxis').value, size=$('imageSize');
+  imageReading=request;
+  refreshEditState();
+  try{
+   if(size.validity.badInput||!['width','height'].includes(axis))throw Error('画像のサイズを確認してください。');
+   const value=designValue(['imageSize',axis,'number',1,10000,'px'],size.value);
+   $('imageStatus').textContent='画像を確認中…';
+   const src=file?await imageSource(file):null;
+   if(imageReading!==request)return;
+   if(selected!==request.target||source!==request.before||session!==request.session||loadEpoch!==request.loadEpoch||pending||codeDirty()){
+    throw Error('読み込み中に資料が変化したため中止しました。');
+   }
+   const {patch,style,old}=imagePatch(src,axis,value);
    if(patch.next===source){clearImage();refreshEditState();$('imageStatus').textContent='変更はありません。';return}
    const seq=crypto.getRandomValues(new Uint32Array(4)).join('-');
    pending={kind:'image',seq,next:patch.next,before:source,id:selected.id,range:patch.range,timer:setTimeout(()=>render('画像の応答がないため中止しました。',false,previewScroll),5000)};
@@ -3070,7 +3106,7 @@ $('codeLive').onchange=()=>{cancelCode();codeGroup=null;if($('codeLive').checked
 $('codeApply').onclick=()=>applyCode(null);$('codeDiscard').onclick=()=>{cancelCode();codeGroup=null;syncCode(true);$('codeStatus').textContent='未反映のコード入力をクリアしました。';refreshEditState()};
 $('findPrev').onclick=()=>findCode(-1);$('findNext').onclick=()=>findCode(1);$('codeSearch').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();findCode(e.shiftKey?-1:1)}};
 for(const id of ['imageFile','imageAxis','imageSize'])$(id).addEventListener('input',()=>{
-  imageDraftVersion++;imageReading=null;$('imageStatus').textContent='';cancelCode();refreshEditState();
+  imageDraftVersion++;imageReading=null;$('imageStatus').textContent='';cancelCode();refreshEditState();updateImageBudget();
  });
  $('imageClear').onclick=()=>{clearImage();refreshEditState()};
  $('imageApply').onclick=()=>{if(validFields($('imageFields'),'imageStatus'))applyImage()};
