@@ -285,8 +285,9 @@ dialog h2{display:flex;align-items:center;gap:8px;margin:0 0 4px;font-size:16px}
 #diffDialog h3.after::before{background:#9fd8b5}
 #diffDialog pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;min-height:60px;max-height:28vh;overflow:auto;margin:0 0 8px;padding:10px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--surface-2)}
 #diffDialog pre mark{color:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
-#diffBefore mark{background:#fee2e2}
-#diffAfter mark{background:#dcfce7}
+#diffDialog summary{cursor:pointer;padding:8px 0;font-size:13px;font-weight:600}
+#diffBefore mark,#diffParts .before+pre mark{background:#fee2e2}
+#diffAfter mark,#diffParts .after+pre mark{background:#dcfce7}
 /* ===== Sub sections, pinned unapplied bar ===== */
 summary.sub{display:flex;align-items:center;gap:6px;min-height:32px;cursor:pointer;list-style:none;font-size:12.5px;font-weight:700;color:var(--text-2)}
 summary.sub::-webkit-details-marker{display:none}
@@ -568,7 +569,7 @@ body[data-design-dirty] #stylePanel .actLabel,body[data-image-dirty] #imagePanel
 </main>
 <footer><p id="status" role="status" aria-live="polite">準備中</p><p id="editState" aria-live="polite"></p><span class="jsChip" title="資料のJavaScriptの状態"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg><span class="off">JS停止中</span><span class="on">JS実行中</span></span></footer>
 <dialog id="pasteDialog" aria-labelledby="pasteTitle"><h2 id="pasteTitle"><svg class="ic" aria-hidden="true"><use href="#i-paste"/></svg>HTMLを貼り付け</h2><p class="dlgNote">HTML文書全体、またはMarkdownの html コードブロック</p><textarea id="pasteSource" aria-label="貼り付けるHTMLソース" spellcheck="false" autocapitalize="off" placeholder="&lt;!DOCTYPE html&gt;"></textarea><p id="pasteError" role="alert"></p><div id="pasteActions"><button id="pasteCancel">キャンセル</button><button id="pasteLoad" class="primary"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>読み込む</button></div></dialog>
-<dialog id="diffDialog" aria-labelledby="diffTitle"><h2 id="diffTitle"><svg class="ic" aria-hidden="true"><use href="#i-diff"/></svg>原本との差分</h2><p id="diffSummary"></p><p class="dlgNote">最初から最後の変更までの範囲を表示（途中の未変更部分を含む）</p><h3 class="before">変更前</h3><pre id="diffBefore"></pre><h3 class="after">変更後</h3><pre id="diffAfter"></pre><div class="dlgActions"><button id="diffClose">閉じる</button></div></dialog>
+<dialog id="diffDialog" aria-labelledby="diffTitle"><h2 id="diffTitle"><svg class="ic" aria-hidden="true"><use href="#i-diff"/></svg>原本との差分</h2><p id="diffSummary"></p><div id="diffParts"></div><details id="diffRangeView"><summary>全体を1範囲で確認</summary><p class="dlgNote">最初から最後の変更までの範囲を表示（途中の未変更部分を含む）</p><h3 class="before">変更前</h3><pre id="diffBefore"></pre><h3 class="after">変更後</h3><pre id="diffAfter"></pre></details><div class="dlgActions"><button id="diffClose">閉じる</button></div></dialog>
 <pre id="source" hidden aria-hidden="true"></pre>
 <script>
 'use strict';
@@ -786,7 +787,45 @@ function findCode(direction){const box=$('code'),q=$('codeSearch').value;if(!q){
  }
 async function copyCode(){if(pending||draftDirty())return;const value=source;try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(value);$('codeStatus').textContent='確定済みHTMLをコピーしました。';return}}catch{}const box=$('code');$('codePanel').open=true;box.focus();box.select();$('codeStatus').textContent='自動コピーが許可されませんでした。Ctrl+Cで選択中のHTMLをコピーしてください。改行はテキスト欄の形式になります。'}
 function discardDraftOK(){return !draftDirty()||confirm('まだ反映していない入力を破棄しますか？')}
-function refreshEditState(){const h=editHistory.state(),busy=!!pending||!!pageRequest,td=textDirty(),cd=codeDirty(),sd=designDirty();$('imageFields').disabled=busy||selected?.kind!=='image'||!ready||cd;
+// Resolve the message and destination together, including the visible proxy for a hidden input.
+function draftTarget(){
+ const filled=id=>$(id).value!==''||$(id).validity?.badInput;
+ const fields=[
+  ['HTMLソース',codeDirty()&&'code'],
+  ['文章',textDirty()&&'value'],
+  ['表のサイズ',tableSizeFields.find(([id])=>filled(id))?.[0]],
+  ['表の罫線',tableBorderIds.find(filled)],
+  ['セルの文章',selected?.table?.empty&&filled('tableValue')&&'tableValue'],
+  ['画像',$('imageFile').files.length?'imagePick':filled('imageSize')&&'imageSize'],
+  ['枠線',borderIds.find(filled)],
+  ['文字・デザイン',styleSpec.find(([id])=>filled(id))?.[0]]
+ ];
+ for(const [label,id] of fields){
+  if(!id)continue;
+  const el=$(id+'Seg')?.querySelector('[aria-pressed="true"]')||$(id);
+  if(!el.matches(':disabled')&&!el.closest('[hidden]'))return {label,el};
+ }
+}
+function saveLocked(){return pending||pageRequest||imageReading||textComposing||codeComposing||tableComposing}
+function guideDraft(){
+ const status=$('status'),target=draftTarget();
+ status.textContent='未反映の入力があります。'+(target?target.label+'を確認してください。':'変更を反映してから保存してください。');
+ if(!target)return;
+ const back=document.createElement('button');
+ back.id='draftReturn';back.type='button';back.textContent='入力欄へ戻る';
+ back.onclick=()=>{
+  if(saveLocked())return;
+  if(draftTarget()?.el!==target.el){refreshEditState();return}
+  const el=target.el;
+  if(el.closest('aside'))setPanel(true);
+  for(let p=el.parentElement;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;
+  el.focus({preventScroll:true});el.scrollIntoView({block:'center',inline:'nearest'});
+ };
+ status.append(' ',back);
+}
+function refreshEditState(){
+ if($('draftReturn'))$('status').textContent=draftDirty()?'未反映の入力があります。変更を反映してから保存してください。':'入力を確認しました。';
+ const h=editHistory.state(),busy=!!pending||!!pageRequest,td=textDirty(),cd=codeDirty(),sd=designDirty();$('imageFields').disabled=busy||selected?.kind!=='image'||!ready||cd;
  $('imageApply').disabled=!!imageReading||!imageDirty();$('imageClear').disabled=!imageDirty();
  const tableDraft=tableDirty()||tableComposing;
  $('styleFields').disabled=busy||!designableSelection()||!ready||td||cd||tableDraft;$('styleApply').disabled=!sd;$('styleClear').disabled=!sd;$('apply').disabled=busy||!textSelection()||!ready||textComposing||cd||sd||!td;$('showCode').disabled=busy||!selected||td||cd||sd||tableDraft;$('showElementCode').disabled=$('showCode').disabled;$('selectionPath').inert=busy;$('code').readOnly=busy||td||sd||tableDraft;$('value').readOnly=cd||sd||tableDraft;$('codeApply').disabled=busy||td||sd||tableDraft||!cd||codeComposing;$('codeDiscard').disabled=busy||!cd;$('copyCode').disabled=busy||td||cd||sd||tableDraft;$('live').disabled=cd;$('codeLive').disabled=td||tableDraft;$('undo').disabled=busy||!h.undo;$('redo').disabled=busy||!h.redo;$('diff').disabled=busy;$('open').disabled=busy;$('safe').disabled=busy||textComposing||codeComposing||tableComposing;$('trusted').disabled=$('safe').disabled;const blocked=editingBlocked();if(blocked){for(const id of ['apply','styleApply','imageApply','codeApply','codeDiscard','live','codeLive','undo','redo'])$(id).disabled=true;$('code').readOnly=true;$('value').disabled=true;$('selectionPath').inert=true;}
@@ -796,6 +835,63 @@ function refreshEditState(){const h=editHistory.state(),busy=!!pending||!!pageRe
    $('pagePrev').disabled=pageLocked||pageState?.index===0;$('pageNext').disabled=pageLocked||pageState?.index===pageState?.count-1;
    $('editState').textContent=busy?'変更を確認中…':draftDirty()?'未反映の入力があります。変更を反映してから保存してください。':'履歴：元に戻す '+h.undo+'件 / やり直す '+h.redo+'件';refreshTableControls();refreshLineControls();syncChrome();}
 function moveHistory(direction){if(editingBlocked()||pending||!discardDraftOK())return;const transition={};const next=editHistory[direction](source,transition);if(next===null)return;const position=tableScrollPosition(previewScroll,transition.tablePath);source=next;if(transition.pageReset)pageState=null;render((direction==='undo'?'元に戻しました。':'やり直しました。')+' プレビューを再読み込みしました。',false,position)}
+// Only align exact unchanged spans. Bound both the search windows and output size;
+// if the changed region cannot be covered cheaply, use the original range view.
+function diffParts(a,b,{start,endA,endB}){
+ const anchor=16,windowSize=1024,parts=[];
+ if(Math.max(endA,endB)-start>512*1024)return null;
+ let i=start,j=start;
+ while(i<endA||j<endB){
+  if(parts.length===24)return null;
+  const seen=new Map();
+  let x=endA,y=endB;
+  for(let k=0;k<windowSize&&i+k+anchor<=endA;k++){
+   const key=a.slice(i+k,i+k+anchor);
+   if(!seen.has(key))seen.set(key,i+k);
+  }
+  for(let k=0;k<windowSize&&j+k+anchor<=endB;k++){
+   const at=seen.get(b.slice(j+k,j+k+anchor));
+   if(at!==undefined&&at-i+k<x-i+y-j){x=at;y=j+k}
+  }
+  if(x===endA&&Math.max(endA-i,endB-j)>windowSize)return null;
+  // Do not split surrogate pairs. A matched high or low half may differ in its partner.
+  if(x<endA&&/[\uDC00-\uDFFF]/.test(a[x])){x++;y++}
+  parts.push({i,j,x,y});
+  while(x<endA&&y<endB&&a[x]===b[y]){x++;y++}
+  if(x<endA&&y<endB&&/[\uD800-\uDBFF]/.test(a[x-1])){x--;y--}
+  i=x;j=y;
+ }
+ return parts;
+}
+function showDiffParts(d,same){
+ const list=$('diffParts'),range=$('diffRangeView'),parts=same?[]:diffParts(original,source,d);
+ list.replaceChildren();
+ const large=Math.max(d.endA,d.endB)-d.start>480;
+ range.open=!large&&(!parts||parts.length<2);
+ if(same)return;
+ if(!parts){
+  list.textContent='変更範囲が大きいか複雑なため、まとめて表示します。';
+  return;
+ }
+ if(parts.length===1&&!large)return;
+ for(const [n,{i,j,x,y}] of parts.entries()){
+  const section=document.createElement('details'),title=document.createElement('summary');
+  const fold=Math.max(x-i,y-j)>480;
+  section.open=!fold;
+  title.textContent='変更 '+(n+1)+' / '+parts.length+'（原本 '+i+' → 現在 '+j+'、UTF-16）'+(fold?' 長いデータを表示':'');
+  section.append(title);list.append(section);
+  const fill=()=>{
+   if(!section.open||section.childElementCount>1)return;
+   for(const [v,s,e,kind,label] of [[original,i,x,'before','変更前'],[source,j,y,'after','変更後']]){
+    const h=document.createElement('h3'),pre=document.createElement('pre'),m=document.createElement('mark');
+    h.className=kind;h.textContent=label;
+    m.textContent=e-s>16000?v.slice(s,s+8000)+'\n…（中間省略）…\n'+v.slice(e-8000,e):v.slice(s,e)||'（空）';
+    pre.append(v.slice(Math.max(0,s-36),s),m,v.slice(e,e+36));section.append(h,pre);
+   }
+  };
+  if(fold)section.ontoggle=fill;else fill();
+ }
+}
 function showDiff(){if(pending)return;const d=diffRange(original,source),same=original===source;
  $('diffSummary').textContent=same?('原本からの変更はありません。'+(draftDirty()?' 未反映の入力は含みません。':'')):'変更を含む範囲：先頭から '+d.start+' UTF-16コード単位（先頭から） / 原本 '+(d.endA-d.start)+'、現在 '+(d.endB-d.start)+' UTF-16コード単位'+(draftDirty()?'（未反映の入力は含みません）':'');
  for(const [id,v,end] of [['diffBefore',original,d.endA],['diffAfter',source,d.endB]]){
@@ -804,7 +900,8 @@ function showDiff(){if(pending)return;const d=diffRange(original,source),same=or
   el.append(document.createTextNode((clipStart?'…':'')+v.slice(clipStart,d.start)));
   const m=document.createElement('mark');const changed=v.slice(d.start,end);m.textContent=changed.length>16000?changed.slice(0,8000)+'\n…（中間省略）…\n'+changed.slice(-8000):changed||'（空）';el.append(m,document.createTextNode(v.slice(end,clipEnd)+(clipEnd<v.length?'…':'')));
  }
- $('diffDialog').showModal();
+ showDiffParts(d,same);
+ $('diffDialog').showModal();$('diffDialog').scrollTop=0;
 }
 /* Scan CSS tokens without interpreting declarations or rewriting their spelling.
    Chromium parses url() differently from ordinary functions and strings. */
@@ -2692,7 +2789,7 @@ function setInteractionMode(mode){
  $('pagePrev').onclick=()=>movePage(-1);$('pageNext').onclick=()=>movePage(1);
  $('safe').onclick=requestStopJS;
  $('trusted').onclick=()=>{if(!pending&&!pageRequest&&!textComposing&&!codeComposing&&!tableComposing&&!trusted&&discardDraftOK()&&confirm('信頼できる資料ですか？ 資料のJavaScriptを実行します。通信・遷移・無限ループを完全には防止できません。')){pageState=null;trusted=true;render()}};
-$('reset').onclick=()=>{if(pending||editingBlocked())return;if((source!==original||draftDirty())&&!confirm('読み込み時の原本に戻しますか？ 未反映の入力は破棄されます。'))return;commitChange(original,null,null,true);pageState=null;trusted=false;render('原本に戻しました。履歴があれば元に戻す操作で復元できます。')};$('save').onclick=()=>{if(pending||pageRequest)return;if(draftDirty()){$('status').textContent='未反映の入力があります。変更を反映してから保存してください。';return}const url=URL.createObjectURL(new Blob([source],{type:'text/html;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=name.replace(/\.html?$/i,'')+'-edited.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);$('status').textContent='「'+a.download+'」として保存を開始しました。保存先はブラウザのダウンロードで確認してください。原本との差分表示は維持します。';};window.addEventListener('beforeunload',e=>{if(source!==saved||draftDirty()||pending){e.preventDefault();e.returnValue=''}});
+$('reset').onclick=()=>{if(pending||editingBlocked())return;if((source!==original||draftDirty())&&!confirm('読み込み時の原本に戻しますか？ 未反映の入力は破棄されます。'))return;commitChange(original,null,null,true);pageState=null;trusted=false;render('原本に戻しました。履歴があれば元に戻す操作で復元できます。')};$('save').onclick=()=>{if(saveLocked())return;if(draftDirty()){guideDraft();return}const url=URL.createObjectURL(new Blob([source],{type:'text/html;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=name.replace(/\.html?$/i,'')+'-edited.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);$('status').textContent='「'+a.download+'」として保存を開始しました。保存先はブラウザのダウンロードで確認してください。原本との差分表示は維持します。';};window.addEventListener('beforeunload',e=>{if(source!==saved||draftDirty()||pending){e.preventDefault();e.returnValue=''}});
 // UI bindings for design controls.
 function borderChanged(){cancelText();cancelCode();textGroup=null;codeGroup=null;refreshEditState()}
 for(const id of [...borderIds,'borderKind','borderWidth','borderColor'])$(id).addEventListener('input',borderChanged);
