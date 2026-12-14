@@ -675,13 +675,26 @@ sampleMore.onclick=()=>{
 const allowed=new Set('H1 H2 H3 H4 H5 H6 P SPAN DIV LI DT DD TD TH STRONG B EM I U SMALL LABEL BLOCKQUOTE FIGCAPTION CAPTION SECTION ARTICLE HEADER FOOTER MAIN'.split(' '));
  const containers=new Set('DIV SECTION ARTICLE MAIN HEADER FOOTER ASIDE FIGURE'.split(' '));
  const excluded='noscript,template,textarea,select,button,a,form,script,style';
-const MIB=1024*1024, MAX=3*MIB, parser=new DOMParser(), utf8=new TextEncoder();
+// Keep the input protection ceiling independent of the trial size and matching work budgets.
+const MIB=1024*1024, SIZE_WARNING=3*MIB, TRIAL_SIZE=10*MIB, MAX=20*MIB, parser=new DOMParser(), utf8=new TextEncoder();
+const MATCH_BUDGET=8*SIZE_WARNING;
 const maxLabel=(MAX/MIB)+'MiB';
 function checkHtmlSize(s, message='HTMLの上限は'+maxLabel+'です（UTF-8）。'){
  if(s.length>MAX||utf8.encode(s).length>MAX)throw Error(message);
 }
-const editSizeError='変更後のHTMLが'+maxLabel+'を超えるため中止しました。';
-document.querySelector('.file').title='編集中の資料。自己完結型のUTF-8 HTML（'+maxLabel+'まで）。信頼できる資料だけを開いてください。';
+const editSizeError='変更後のHTMLが保護用上限（'+maxLabel+'）を超えるため中止しました。';
+let sizeWarningSource=null,sizeWarningText='';
+function documentSizeWarning(s){
+ if(sizeWarningSource===s)return sizeWarningText;
+ sizeWarningSource=s;
+ const size=utf8.encode(s).length;
+ const label=(size/MIB).toFixed(1)+' MiB';
+ sizeWarningText=size<=SIZE_WARNING?'':size>TRIAL_SIZE
+  ?'大きい資料です（約'+label+'、試行目安の10 MiB超）。読み込みや編集に時間がかかり、元に戻せる回数が減ることがあります。'
+  :'大きい資料です（約'+label+'）。読み込みや編集に時間がかかり、元に戻せる回数が減ることがあります。';
+ return sizeWarningText;
+}
+document.querySelector('.file').title='編集中の資料。自己完結型のUTF-8 HTML（10 MiBは試行目安、保護用上限 '+maxLabel+'）。信頼できる資料だけを開いてください。';
 let source=fixture, original=fixture, name='sample.html', saved=fixture, trusted=false, session='', attr='', pending=null, selected=null, ready=false, loadEpoch=0, rendered=null, baseNotice='', readyMessage='';
  // Interaction state is preview-only; independent of page visibility and source.
  let interactionMode='edit',interactionRevision=0,modeRequest=null;
@@ -691,7 +704,7 @@ let source=fixture, original=fixture, name='sample.html', saved=fixture, trusted
 function makeHistory(maxEntries=40,maxBytes=8*1024*1024){
  const past=[],future=[];let bytes=0,lastGroup=null;
  const cost=v=>2*v.source.length+64+(v.tablePath?.length||0)*8;
- function trim(){while(past.length+future.length>maxEntries||bytes>maxBytes){const list=past.length?past:future;if(!list.length)break;bytes-=cost(list.shift())}}
+ function trim(){while(past.length+future.length>1&&(past.length+future.length>maxEntries||bytes>maxBytes)){const list=past.length?past:future;if(!list.length)break;bytes-=cost(list.shift())}}
  function push(list,v){list.push(v);bytes+=cost(v);trim()}
  function pop(list){const v=list.pop();bytes-=cost(v);return v}
  function move(from,to,current,transition){
@@ -999,8 +1012,8 @@ const all=d=>Array.from(d.querySelectorAll('*'));
   if(!fragmentIndexes(base).includes(nodeIndex)||node?.nodeType!==3||node.data!==old)throw Error('元ソースに対応する文章の一部分ではありません。');
   const marker='HPE_FRAGMENT_'+crypto.getRandomValues(new Uint32Array(4)).join('_');
   if(s.includes(marker))throw Error('識別子が衝突しました。');
-  let found=null,attempts=0,end=-1,scanBudget=16*MAX;
-  const limit=Math.min(80,Math.floor(8*MAX/s.length));
+  let found=null,attempts=0,end=-1,scanBudget=16*SIZE_WARNING;
+  const limit=Math.min(80,Math.floor(MATCH_BUDGET/s.length));
   for(let at=s.indexOf('>');at!==-1;at=s.indexOf('>',at+1)){
    if(end<=at)end=s.indexOf('<',at+1);
    if(end<0)break;
@@ -1040,7 +1053,7 @@ function locate(s,index,old){const doc=parse(s), base=all(doc)[index];if(!eligib
  const marker='HPE_'+crypto.getRandomValues(new Uint32Array(4)).join('_');if(s.includes(marker))throw Error('識別子が衝突しました。');let attempts=0,found=null;
  for(let start=s.indexOf('>');start!==-1;start=s.indexOf('>',start+1)){
   const end=s.indexOf('<',start+1);if(end<0)break;const raw=s.slice(start+1,end);if(raw.length>Math.max(4096,old.length*12)||decodeRaw(raw)!==old)continue;
-  if(++attempts>80)throw Error('同じ文章が多すぎるため安全に特定できません。');
+  if(++attempts>(s.length<=SIZE_WARNING?80:Math.max(1,Math.floor(MATCH_BUDGET/s.length))))throw Error('同じ文章が多すぎるため安全に特定できません。コード編集をご利用ください。');
   let trial;try{trial=parse(s.slice(0,start+1)+marker+s.slice(end))}catch{continue}const target=all(trial)[index];
   if(!target||target.textContent!==marker||target.childNodes.length!==1||target.firstChild.nodeType!==3)continue;
   target.firstChild.data=old;if(!sameTree(doc,trial))continue;
@@ -1076,7 +1089,7 @@ function patchSource(s,index,old,value){if(value.includes('\0')||!value.trim())t
   const marker='data-hpe-probe-'+crypto.getRandomValues(new Uint32Array(4)).join('-');
   const error='開始タグを安全に特定できません。';
   if(s.toLowerCase().includes(marker))throw Error(error);
-  const limit=Math.min(80,Math.floor(8*MAX/s.length));
+  const limit=Math.min(80,Math.floor(MATCH_BUDGET/s.length));
   let match, attempts=0, found=null;
   while((match=pattern.exec(s))){
    const range=readStartTag(s,pattern.lastIndex,base);
@@ -1170,7 +1183,7 @@ function patchSource(s,index,old,value){if(value.includes('\0')||!value.trim())t
    edits.push({start:open.insert,end:open.insert,value:' '+marker+'="'+index+'" '});
    if(name!=='col')stack.push(range);
   }while(stack.length);
-  if(domIndex!==structuralNodes.length||s.length+edits.length*(marker.length+24)>MAX*2)throw ambiguous();
+  if(domIndex!==structuralNodes.length||s.length+edits.length*(marker.length+24)>2*Math.max(SIZE_WARNING,s.length))throw ambiguous();
   const probe=parse(applySourceRanges(s,edits)),marked=Array.from(probe.querySelectorAll('['+marker+']'));
   if(marked.length!==nodes.length||all(probe)[elements.indexOf(table)]!==marked[0])throw ambiguous();
   for(const [i,node] of marked.entries()){
@@ -1387,7 +1400,7 @@ function patchSource(s,index,old,value){if(value.includes('\0')||!value.trim())t
     else{
      const pattern=new RegExp('</'+el.localName+'[\\t\\n\\f\\r ]*>','gi');
      pattern.lastIndex=span.end;
-     const limit=Math.min(80,Math.floor(8*MAX/s.length));let attempts=0,m;
+     const limit=Math.min(80,Math.floor(MATCH_BUDGET/s.length));let attempts=0,m;
      while((m=pattern.exec(s))){
       if(++attempts>limit)throw Error('区切り線の挿入位置を安全に特定できません。');
       const candidate=s.slice(0,pattern.lastIndex)+'<hr>'+s.slice(pattern.lastIndex);
@@ -2445,7 +2458,7 @@ function validScrollSnapshot(v){
   return tableMarkup;
  }
 function clearSelection(msg){cancelText();textGroup=null;textComposing=false;selected=null;selStyle=null;renderSelectionPath();clearDesign();clearTableDraft();$('selected').textContent='未選択';$('value').value='';$('value').disabled=$('apply').disabled=true;if(msg)$('status').textContent=msg;refreshEditState()}
-function refresh(){syncCode(); $('source').textContent=source;$('fileName').textContent=name;$('mode').textContent=trusted?(modeRequest?(modeRequest.timer===null?'JS実行中・切替応答なし':'JS実行中・切替中'):interactionMode==='operate'?'JS実行中・資料操作':'JS実行中・編集中'):'通常編集：資料のJS停止';$('notice').textContent=baseNotice;$('save').disabled=!!pending||!!pageRequest;$('reset').disabled=!!pending||editingBlocked();$('paste').disabled=!!pending||!!pageRequest;refreshEditState();}
+function refresh(){syncCode(); $('source').textContent=source;$('fileName').textContent=name;$('mode').textContent=trusted?(modeRequest?(modeRequest.timer===null?'JS実行中・切替応答なし':'JS実行中・切替中'):interactionMode==='operate'?'JS実行中・資料操作':'JS実行中・編集中'):'通常編集：資料のJS停止';$('notice').textContent=[baseNotice,documentSizeWarning(source)].filter(Boolean).join('\n');$('save').disabled=!!pending||!!pageRequest;$('reset').disabled=!!pending||editingBlocked();$('paste').disabled=!!pending||!!pageRequest;refreshEditState();}
 function render(msg,keepCodeGroup=false,position=null){emptyNote='';cancelText();cancelCode();if(!keepCodeGroup){codeGroup=null;codeComposing=false}if(pending)clearTimeout(pending.timer);pending=null;startPreview(source,msg,position);clearSelection('プレビュー準備中');rendered=source;syncCode(true);refresh()}
  function acceptSelection(d){
   if(editingBlocked()||d.revision!==(trusted?interactionRevision:pageRevision))return;
