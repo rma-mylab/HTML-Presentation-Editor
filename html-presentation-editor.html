@@ -802,7 +802,7 @@ function findCode(direction){const box=$('code'),q=$('codeSearch').value;if(!q){
 async function copyCode(){if(pending||draftDirty())return;const value=source;try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(value);$('codeStatus').textContent='確定済みHTMLをコピーしました。';return}}catch{}const box=$('code');$('codePanel').open=true;box.focus();box.select();$('codeStatus').textContent='自動コピーが許可されませんでした。Ctrl+Cで選択中のHTMLをコピーしてください。改行はテキスト欄の形式になります。'}
 function discardDraftOK(){return !draftDirty()||confirm('まだ反映していない入力を破棄しますか？')}
 function refreshEditState(){const h=editHistory.state(),busy=!!pending||!!pageRequest,td=textDirty(),cd=codeDirty(),sd=designDirty();$('imageFields').disabled=busy||selected?.kind!=='image'||!ready||cd;
- $('imageApply').disabled=!!jpegJob||!!imageReading||!imageDirty();$('imageClear').disabled=!imageDirty();
+ $('imageApply').disabled=!!imageReading||!imageDirty();$('imageClear').disabled=!imageDirty();
  const tableDraft=tableDirty()||tableComposing;
  $('styleFields').disabled=busy||!designableSelection()||!ready||td||cd||tableDraft;$('styleApply').disabled=!sd;$('styleClear').disabled=!sd;$('apply').disabled=busy||!textSelection()||!ready||textComposing||cd||sd||!td;$('showCode').disabled=busy||!selected||td||cd||sd||tableDraft;$('showElementCode').disabled=$('showCode').disabled;$('selectionPath').inert=busy;$('code').readOnly=busy||td||sd||tableDraft;$('value').readOnly=cd||sd||tableDraft;$('codeApply').disabled=busy||td||sd||tableDraft||!cd||codeComposing;$('codeDiscard').disabled=busy||!cd;$('copyCode').disabled=busy||td||cd||sd||tableDraft;$('live').disabled=cd;$('codeLive').disabled=td||tableDraft;$('undo').disabled=busy||!h.undo;$('redo').disabled=busy||!h.redo;$('diff').disabled=busy;$('open').disabled=busy;$('safe').disabled=busy||textComposing||codeComposing||tableComposing;$('trusted').disabled=$('safe').disabled;const blocked=editingBlocked();if(blocked){for(const id of ['apply','styleApply','imageApply','codeApply','codeDiscard','live','codeLive','undo','redo'])$(id).disabled=true;$('code').readOnly=true;$('value').disabled=true;$('selectionPath').inert=true;}
   const switching=!!modeRequest&&modeRequest.timer!==null,modeLocked=!ready||busy||textComposing||codeComposing||tableComposing||!!imageReading||switching;
@@ -2914,6 +2914,7 @@ function syncChrome(){const b=document.body.dataset,set=(k,v)=>{if(v)b[k]='';els
  $('safe').setAttribute('aria-pressed',String(!trusted));$('trusted').setAttribute('aria-pressed',String(trusted));
   $('selKindText').textContent=selected?(selected.kind==='fragment'?'文章の一部分':tagLabels[selected.tag]||'要素')+'（'+selected.tag+'）':'未選択';
   $('showElementCode').hidden=!selected||textSelection();$('showCode').hidden=!textSelection();
+  if(jpegJob)$('imageApply').disabled=true;
   syncGuide();$('imageFileName').textContent=$('imageFile').files?.[0]?.name||'未選択';endAutoFitOnEdit();
   $('stylePanelLabel').textContent=selected?.kind==='box'?'デザイン':'文字・デザイン';$('styleActLabel').textContent='未反映：'+$('stylePanelLabel').textContent;
   set('tableInputDirty',!!selected?.table?.empty&&$('tableValue').value!=='');set('tableBorderDirty',!!selected?.table&&tableBorderDirty());
