@@ -1274,6 +1274,53 @@ test('33 画像ファイルの読み込み中に選択を変えても反映し�
   await history(page, 0, 0);
 });
 
+test('33a JPEG圧縮の明示選択・向き・容量・保存と取り消し', async page => {
+  const start = await imageData(page, 'image/png', 20, 10);
+  const raw = html('<img id="photo" src="' + start + '" style="width:80px">');
+  await loadPayload(page, 'jpeg.html', Buffer.from(raw));
+  const photo = preview(page).locator('#photo');
+  await photo.click();
+  await status(page, 'selKindText', /画像/);
+  const jpeg = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 2400; c.height = 1200;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = 'red'; ctx.fillRect(0, 0, 1200, 1200);
+    return c.toDataURL('image/jpeg', 0.99);
+  });
+  const bytes = Buffer.from(jpeg.split(',')[1], 'base64');
+  // EXIF Orientation=6。元のファイルは埋め込み容量を超すが、圧縮後は十分収まる。
+  const orientation = Buffer.from('ffe1002245786966000049492a0008000000010012010300010000000600000000000000', 'hex');
+  const original = Buffer.concat([bytes.subarray(0, 2), orientation, bytes.subarray(2)]);
+  await field(page, 'imageFile').evaluate((el, data) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([Uint8Array.from(atob(data), x => x.charCodeAt(0)), new Uint8Array(16 * 1024 * 1024)], 'photo.jpg', {type:'image/jpeg'}));
+    el.files = dt.files;
+    el.dispatchEvent(new Event('input',{bubbles:true}));
+  }, original.toString('base64'));
+  await status(page,'imageBudget',/20MiB超/);
+  await click(page,'jpegMake');
+  await status(page,'imageBudget',/反映対象：元画像/);
+  const candidate = await field(page,'jpegAfter').getAttribute('src');
+  assert.ok(Buffer.from(candidate.split(',')[1],'base64').length < original.length);
+  assert.equal(await source(page),raw);
+  await field(page,'jpegUse').check();
+  await status(page,'imageBudget',/反映対象：圧縮版/);
+  assert.equal(await field(page,'imageFile').evaluate(el => el.files[0].size),original.length + 16*1024*1024);
+  await click(page,'imageApply');
+  await status(page,'imageStatus',/画像を反映しました/);
+  const expected = raw.replace(start,candidate);
+  assert.equal(await source(page),expected);
+  assert.deepEqual(await photo.evaluate(el => [el.naturalWidth,el.naturalHeight,el.width,el.height]),[960,1920,80,160]);
+  await history(page,1,0);
+  const saved = await download(page,'jpeg-edited.html');
+  assert.deepEqual(saved,Buffer.from(expected));
+  await click(page,'undo');await ready(page);
+  assert.equal(await source(page),raw);
+  await loadPayload(page,'again.html',saved);
+  assert.equal(await source(page),expected);
+});
+
 const tableAction = (page, name) => page.locator('[data-table-action="' + name + '"]');
 const tableSelection = (page, name) => field(page, 'selectionPath').getByRole('button', { name, exact: true });
 async function tableApplied(page) {
