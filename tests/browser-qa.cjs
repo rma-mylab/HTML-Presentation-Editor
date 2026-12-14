@@ -848,7 +848,8 @@ test('21 履歴の件数・容量上限と差分区間', async (page) => {
   assert.equal(result.full.undo, 40);
   assert.equal(result.earliest, '5');
   assert.equal(result.capacity.undo, 1);
-  assert.equal(result.oversized.undo, 0);
+  // #36: サイズ予算を超えても直前の1件は取り消せるように残す。
+  assert.equal(result.oversized.undo, 1);
   assert.equal(result.ranges, true);
 });
 
