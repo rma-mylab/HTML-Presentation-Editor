@@ -3969,6 +3969,52 @@ async function staticPage(page,index,count) {
 const pageCss='<style>.slide{display:none;min-height:320px;padding:16px}.slide.on{display:flex;flex-direction:column;gap:8px}@media print{.slide{display:block}}</style>';
 const staticDeck=(second,css=pageCss)=>html(css+'<main id="deck"><section class="slide"><p id="p1">1枚目</p></section><section class="slide">'+second+'</section><section class="slide"><p id="p3">3枚目</p></section></main>');
 
+test('I25 コード反映時の縦長資料・入力位置とページの保持',async page=>{
+  let raw=html(Array.from({length:320},(_,i)=>'<p>資料'+i+'</p>').join('\n'));
+  await paste(page,raw);
+  await field(page,'codePanel').locator('summary').click();
+  const box=field(page,'code'),position=()=>box.evaluate(e=>[e.scrollTop,e.scrollLeft,e.selectionStart,e.selectionEnd,e.selectionDirection]);
+  for(const live of [false,true]){
+    await field(page,'codeLive').setChecked(live);
+    for(const n of [160,319]){
+      const f=await frame(page);
+      await f.locator('p').nth(n).evaluate(p=>p.scrollIntoView({block:'center'}));
+      const y=await f.evaluate(()=>scrollY);assert.ok(y>1000);
+      await page.waitForFunction(y=>previewScroll?.y===y,y);
+      const i=raw.indexOf('資料'+n);
+      await box.evaluate((e,[i,n])=>{e.focus();e.setSelectionRange(i,i);e.scrollTop=e.scrollHeight*n/320-e.clientHeight/2},[i,n]);
+      await box.press('x');
+      raw=raw.slice(0,i)+'x'+raw.slice(i);
+      await box.evaluate((e,i)=>e.setSelectionRange(i,i+2,'backward'),i);
+      const before=await position();assert.ok(before[0]>0);
+      if(!live)await click(page,'codeApply');
+      await page.waitForFunction(s=>ready&&source===s,raw);
+      await until(async()=>assert.equal(await f.evaluate(()=>scrollY),y));
+      assert.deepEqual(await position(),before);
+    }
+  }
+  await field(page,'codeLive').uncheck();
+  await box.fill(raw.replace('</body>','<img src="https://example.invalid/x"></body>'));
+  await box.evaluate(e=>{e.setSelectionRange(e.value.length-8,e.value.length);e.scrollTop=e.scrollHeight});
+  const before=await position(),invalid=await box.inputValue();
+  await click(page,'codeApply');await status(page,'codeStatus',/反映できません/);
+  assert.deepEqual(await position(),before);assert.equal(await box.inputValue(),invalid);assert.equal(await source(page),raw);
+  await click(page,'codeDiscard');
+  raw=staticDeck('<p>次のページ</p>');
+  page.once("dialog",d=>d.accept());
+  await paste(page,raw);await staticPage(page,1,3);
+  await click(page,'pageNext');await staticPage(page,2,3);
+  if(!await box.isVisible())await field(page,'codePanel').locator('summary').click();
+  raw=raw.replace('次のページ','修正済み');
+  await box.fill(raw);await click(page,'codeApply');await staticPage(page,2,3);
+  await history(page,1,0);assert.deepEqual(await download(page,'pasted-edited.html'),Buffer.from(raw));
+  const swapped=raw.replace('<p>修正済み</p>','<p id="p3">3枚目</p>').replace(/<p id="p3">3枚目<\/p>(?=<\/section><\/main>)/,'<p>修正済み</p>');
+  await box.fill(swapped);await click(page,'codeApply');await staticPage(page,1,3);await status(page,'status',/初期表示/);
+  await click(page,'pageNext');await staticPage(page,2,3);
+  await box.fill(swapped.replace('<section class="slide"><p id="p3">3枚目</p></section>',''));
+  await click(page,'codeApply');await staticPage(page,1,2);await status(page,'status',/初期表示/);
+});
+
 test('92 静的ページ認識・前次移動・CSSOMと非対応資料',async page=>{
   const raw=staticDeck('<p id="p2">2枚目</p>');
   await paste(page,raw);await staticPage(page,1,3);
