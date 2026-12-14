@@ -1331,6 +1331,47 @@ async function tableApplied(page) {
   }
 }
 
+test('T27 Excel範囲の確認・消去・一括履歴・全件中止',async page=>{
+  const sample=await source(page);
+  await click(page,'pageNext');await staticPage(page,2,3);
+  await pick(page,'#results tbody tr:first-child td:nth-child(2)','25分');
+  const review=async value=>{
+    await field(page,'rangeText').fill(value);
+    await click(page,'rangeReview');
+  };
+  await click(page,'rangeOpen');
+  await review('1\t2\t3');
+  await status(page,'rangeSummary',/はみ出/);
+  await review('1\t2\n3');
+  await status(page,'rangeSummary',/列数/);
+  assert.ok(await field(page,'rangeApply').isDisabled());
+  const data='001\t<&>\r\n"前年比""増"\t\r\n';
+  await review(data);
+  await status(page,'rangeSummary',/4セル.*消去 1件/);
+  await status(page,'rangeRows',/25分.*001/s);
+  assert.equal(await source(page),sample);
+  await field(page,'rangeText').dispatchEvent('compositionstart');
+  assert.ok(await field(page,'rangeApply').isDisabled());
+  assert.ok(await field(page,'rangeReview').isDisabled());
+  await field(page,'rangeText').dispatchEvent('compositionend');
+  await click(page,'rangeCancel');
+  await history(page,0,0);
+  assert.equal(await source(page),sample);
+  await click(page,'rangeOpen');await review(data);await click(page,'rangeApply');
+  const expected=sample.replace('<td>25分</td><td>12分</td>','<td>001</td><td>&lt;&amp;&gt;</td>')
+    .replace('<td>3,200人</td><td>3,450人</td>','<td>前年比"増</td><td></td>');
+  await history(page,1,0);assert.equal(await source(page),expected);
+  await click(page,'undo');await history(page,0,1);assert.equal(await source(page),sample);
+  await click(page,'redo');await history(page,1,0);assert.equal(await source(page),expected);
+  await click(page,'undo');await history(page,0,1);
+  const decorated=html('<table><tr><td id="start">先頭</td><td><strong>元</strong></td></tr></table>');
+  await loadPayload(page,'plain-only.html',Buffer.from(decorated));
+  await pick(page,'#start','先頭');await click(page,'rangeOpen');await review('1\t2');
+  await status(page,'rangeSummary',/装飾/);
+  assert.ok(await field(page,'rangeApply').isDisabled());
+  assert.equal(await source(page),decorated);await history(page,0,0);
+});
+
 test('34 表の行・列を変更し保存とUndo/Redoを照合', async (page, tmp) => {
   const head = '<tr><th id="header" style="text-align:right" scope="col">同じ</th><th>同じ</th></tr>';
   const first = '<tr id="row" data-row="a"><td id="first" class="donor" data-value="a" onclick="return false" style="padding-left:4px; border:1px solid">同じ</td><td>同じ</td></tr>';

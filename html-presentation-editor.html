@@ -275,6 +275,12 @@ dialog{width:min(820px,calc(100% - 32px));max-height:90vh;border:1px solid var(-
 dialog::backdrop{background:#1f2a3780}
 dialog h2{display:flex;align-items:center;gap:8px;margin:0 0 4px;font-size:16px}
 .dlgNote{font-size:12px;color:var(--muted);margin-bottom:10px}
+#rangeText{width:100%;min-height:6em;white-space:pre;tab-size:6;resize:vertical}
+#rangeChanges{max-height:32vh;overflow:auto}
+#rangeChanges table{width:100%;border-collapse:collapse;table-layout:fixed}
+#rangeChanges th,#rangeChanges td{text-align:left;vertical-align:top;padding:5px;border-bottom:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere}
+#rangeChanges th:first-child{width:25%}
+#rangeChanges [data-clear],#rangeSummary[data-error]{color:var(--danger)}
 #pasteSource{display:block;width:100%;min-height:220px;height:38vh;padding:8px;border:1px solid var(--line-strong);border-radius:var(--r-ctl);font:12.5px Consolas,ui-monospace,monospace;white-space:pre;tab-size:2;resize:vertical}
 #pasteError{color:var(--danger);white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.5em;margin:6px 0}
 #pasteActions,.dlgActions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
@@ -455,6 +461,7 @@ body[data-design-dirty] #stylePanel .actLabel,body[data-image-dirty] #imagePanel
      <div class="row"><button id="tablePick" type="button">セルを選択</button></div>
      </details>
     </div>
+    <button id="rangeOpen" type="button" hidden>Excelの範囲を貼り付け</button>
     <div class="row" id="tableRowActions" role="group" aria-label="行の操作" hidden>
      <button type="button" data-table-action="row-before">上に行を追加</button>
      <button type="button" data-table-action="row-after">下に行を追加</button>
@@ -568,6 +575,15 @@ body[data-design-dirty] #stylePanel .actLabel,body[data-image-dirty] #imagePanel
  </aside>
 </main>
 <footer><p id="status" role="status" aria-live="polite">準備中</p><p id="editState" aria-live="polite"></p><span class="jsChip" title="資料のJavaScriptの状態"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg><span class="off">JS停止中</span><span class="on">JS実行中</span></span></footer>
+<dialog id="rangeDialog" aria-labelledby="rangeTitle">
+ <h2 id="rangeTitle">Excelの範囲を貼り付け</h2>
+ <p class="dlgNote" id="rangeOrigin"></p>
+ <label class="fld">Excelからコピーした範囲（タブ区切り）<textarea id="rangeText" autofocus spellcheck="false" wrap="off"></textarea></label>
+ <p class="dlgNote">空欄は元の値を消去します。行・列は追加しません。結合セルやセル内に装飾タグを含む範囲は対象外です。</p>
+ <p id="rangeSummary" role="status"></p>
+ <div id="rangeChanges" hidden tabindex="0"><table><thead><tr><th>セル</th><th>変更前</th><th>変更後</th></tr></thead><tbody id="rangeRows"></tbody></table></div>
+ <div class="dlgActions"><button id="rangeCancel">キャンセル</button><button id="rangeReview">変更を確認</button><button id="rangeApply" class="primary" disabled>まとめて反映</button></div>
+</dialog>
 <dialog id="pasteDialog" aria-labelledby="pasteTitle"><h2 id="pasteTitle"><svg class="ic" aria-hidden="true"><use href="#i-paste"/></svg>HTMLを貼り付け</h2><p class="dlgNote">HTML文書全体、またはMarkdownの html コードブロック</p><textarea id="pasteSource" aria-label="貼り付けるHTMLソース" spellcheck="false" autocapitalize="off" placeholder="&lt;!DOCTYPE html&gt;"></textarea><p id="pasteError" role="alert"></p><div id="pasteActions"><button id="pasteCancel">キャンセル</button><button id="pasteLoad" class="primary"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>読み込む</button></div></dialog>
 <dialog id="diffDialog" aria-labelledby="diffTitle"><h2 id="diffTitle"><svg class="ic" aria-hidden="true"><use href="#i-diff"/></svg>原本との差分</h2><p id="diffSummary"></p><div id="diffParts"></div><details id="diffRangeView"><summary>全体を1範囲で確認</summary><p class="dlgNote">最初から最後の変更までの範囲を表示（途中の未変更部分を含む）</p><h3 class="before">変更前</h3><pre id="diffBefore"></pre><h3 class="after">変更後</h3><pre id="diffAfter"></pre></details><div class="dlgActions"><button id="diffClose">閉じる</button></div></dialog>
 <pre id="source" hidden aria-hidden="true"></pre>
@@ -1374,7 +1390,24 @@ function patchSource(s,index,old,value){if(value.includes('\0')||!value.trim())t
    if(after)anchor.after(node);else anchor.before(node);
   };
   const path=tableElementPath(table);
-  if(action==='fill'){
+  if(action==='paste'){
+   const {grid,changes}=value,first=shape.rows.indexOf(row);
+   if(first<0||column<0||first!==target.table.row||column!==target.table.column||
+      Array.from(table.rows).some((r,i)=>r!==shape.rows[i]))throw Error('貼り付け位置や行順を特定できません。');
+   if(first+grid.length>shape.rows.length||column+grid[0].length>shape.width)throw Error('表の外にはみ出します。範囲を小さくするか、開始セルを変更してください。');
+   grid.forEach((values,i)=>values.forEach((after,j)=>{
+    const cell=shape.rows[first+i].cells[column+j],range=ranges.get(cell);
+    const label=(first+i+1)+'行 '+(column+j+1)+'列';
+    if(!range||range.close===null||Array.from(cell.childNodes).some(n=>n.nodeType!==3)||
+       /</.test(s.slice(range.open,range.close)))throw Error(label+' に装飾やコメントなどがあります。文字のみのセルを選んでください。');
+    const before=cell.textContent;
+    if(before===after)return;
+    changes.push({label,before,after});
+    add(range.open,range.close,escapeText(after));
+    cell.textContent=after;
+   }));
+   if(!changes.length)throw Error('変更されるセルはありません。');
+  }else if(action==='fill'){
    if(!emptyCell(el)||value.includes('\0')||!value.trim())throw Error('空欄セルに文字を入力してください。');
    add(ranges.get(el).open,ranges.get(el).close,escapeText(value));
    el.textContent=value;
@@ -1556,6 +1589,7 @@ function patchSource(s,index,old,value){if(value.includes('\0')||!value.trim())t
  function tableActionBlocked(action){
   const t=selected?.table;
   if(!t||t.error||trusted||!ready||pending||rendered!==source||textDirty()||designDirty()||codeDirty()||textComposing||codeComposing||tableComposing)return true;
+  if(action==='paste')return t.column<0||tableDirty()||!!pageRequest;
   if(action==='fill')return tableSizeDirty()||tableBorderDirty()||!t.empty||!$('tableValue').value.trim();
   if(tableDirty())return true;
   if(action.startsWith('row-'))return t.row<0||action==='row-delete'&&t.cells.length===1;
@@ -1576,6 +1610,8 @@ function patchSource(s,index,old,value){if(value.includes('\0')||!value.trim())t
   $('tablePicker').hidden=!valid||selected.tag!=='table';
   $('tableRowActions').hidden=!valid||t.row<0;
   $('tableColumnActions').hidden=!valid||t.column<0;
+  $('rangeOpen').hidden=!valid||t.column<0;
+  $('rangeOpen').disabled=tableActionBlocked('paste');
   $('tableInput').hidden=!valid||!t.empty;
   $('tableClear').disabled=!$('tableValue').value||tableComposing;
   $('tableValue').readOnly=tableBorderDirty()||tableSizeDirty();
@@ -1699,6 +1735,90 @@ function patchSource(s,index,old,value){if(value.includes('\0')||!value.trim())t
  function tableScrollPosition(position,path){
   if(!path||!validScrollSnapshot(position))return position;
   return {...position,items:position.items.filter(item=>item.path.length<=path.length||!path.every((n,i)=>item.path[i]===n))};
+ }
+ // Only the textarea's plain text is read. Keep trailing tabs and empty rows.
+ function parseExcelRange(raw,t){
+  if(!raw||raw.includes('\0'))throw Error('貼り付ける範囲を確認してください。');
+  const input=normalizeText(raw),grid=[];
+  let row=[],i=0;
+  while(i<input.length){
+   let value='';
+   if(input[i]==='"'){
+    i++;
+    for(;;){
+     const end=input.indexOf('"',i);
+     if(end<0)throw Error('引用符が閉じていないため範囲を確認できません。');
+     value+=input.slice(i,end);i=end+1;
+     if(input[i]!=='"')break;
+     value+='"';i++;
+    }
+    if(i<input.length&&!/[\t\n]/.test(input[i]))throw Error('引用符の後の区切りを確認してください。');
+   }else{
+    const start=i;
+    while(i<input.length&&input[i]!=='\t'&&input[i]!=='\n')i++;
+    value=input.slice(start,i);
+   }
+   if(row.length>=t.width-t.column||grid.length>=t.cells.length-t.row)throw Error('表の外にはみ出します。範囲を小さくするか、開始セルを変更してください。');
+   row.push(value);
+   if(input[i++]==='\t'){
+    if(i<input.length)continue;
+    row.push('');
+   }
+   if(grid.length&&row.length!==grid[0].length)throw Error('行ごとの列数が一致しません。長方形の範囲をコピーしてください。');
+   grid.push(row);row=[];
+  }
+  return grid;
+ }
+ {
+  const dialog=$('rangeDialog'),input=$('rangeText'),summary=$('rangeSummary'),rows=$('rangeRows');
+  let composing=false,origin=null,plan=null;
+  function invalidate(message=''){
+   plan=null;rows.replaceChildren();$('rangeChanges').hidden=true;
+   summary.textContent=message;summary.toggleAttribute('data-error',!!message);
+   $('rangeReview').disabled=composing||!input.value;
+   $('rangeApply').disabled=true;
+  }
+  function current(){
+   return origin&&origin.target===selected&&origin.base===source&&!tableActionBlocked('paste');
+  }
+  $('rangeOpen').onclick=()=>{
+   if(tableActionBlocked('paste'))return;
+   origin={target:selected,base:source};
+   const t=selected.table;
+   $('rangeOrigin').textContent=(t.row+1)+'行 '+(t.column+1)+'列から右下へ。最大 '+(t.cells.length-t.row)+'行 × '+(t.width-t.column)+'列。';
+   input.value='';composing=false;invalidate();dialog.showModal();
+  };
+  input.addEventListener('compositionstart',()=>{composing=true;invalidate()});
+  input.addEventListener('compositionend',()=>{composing=false;invalidate()});
+  input.oninput=()=>invalidate();
+  $('rangeCancel').onclick=()=>dialog.close();
+  dialog.onclose=()=>{origin=null;input.value='';invalidate()};
+  $('rangeReview').onclick=()=>{
+   if(composing)return;
+   invalidate();
+   if(!current())return invalidate('選択が変わりました。キャンセルしてセルを選び直してください。');
+   try{
+    const grid=parseExcelRange(input.value,selected.table),changes=[];
+    const patch=patchTable(source,selected,'paste',{grid,changes});
+    let cleared=0;
+    for(const {label,before,after} of changes){
+     const tr=rows.insertRow();
+     tr.insertCell().textContent=label;
+     tr.insertCell().textContent=before||'（空欄）';
+     const next=tr.insertCell();
+     next.textContent=after||'（消去）';
+     if(!after){next.dataset.clear='';cleared++}
+    }
+    summary.textContent=grid.length+'行 × '+grid[0].length+'列のうち '+changes.length+'セルを変更（うち消去 '+cleared+'件）';
+    $('rangeChanges').hidden=false;$('rangeChanges').scrollTop=0;
+    plan={patch,raw:input.value};$('rangeApply').disabled=false;
+   }catch(err){invalidate(err.message)}
+  };
+  $('rangeApply').onclick=()=>{
+   if(composing||!plan||plan.raw!==input.value||!current())return invalidate('内容または選択が変わりました。もう一度確認してください。');
+   try{beginTableChange(plan.patch,selected,false);dialog.close()}
+   catch(err){invalidate(err.message)}
+  };
  }
  function applyTableAction(action){
   if(tableActionBlocked(action))return;
