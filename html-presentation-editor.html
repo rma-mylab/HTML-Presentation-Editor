@@ -751,7 +751,38 @@ function scheduleCode(){cancelCode();if(editingBlocked()||pasteDialog.open||desi
 // Convert a normalized textarea position back to the original raw string. Preserve unchanged bytes/line endings.
 function rawOffset(raw,offset){let i=0,n=0;while(i<raw.length&&n<offset){if(raw[i]==='\r'&&raw[i+1]==='\n')i++;i++;n++}return i}
 function codeCandidate(raw,edited){const normalized=normalizeText(raw);if(edited===normalized)return raw;const d=diffRange(normalized,edited),a=rawOffset(raw,d.start),b=rawOffset(raw,d.endA);const lineBreak=raw.includes('\r\n')&&!/(^|[^\r])\n|\r(?!\n)/.test(raw)?'\r\n':raw.includes('\r')&&!/\n/.test(raw)?'\r':'\n';return raw.slice(0,a)+edited.slice(d.start,d.endB).replace(/\n/g,lineBreak)+raw.slice(b)}
-function applyCode(group=null){cancelCode();if(editingBlocked()||designDirty()||pending||codeComposing||textDirty()||tableDirty()||tableComposing)return;if(!codeDirty())return;if(codeBase!==source){$('codeStatus').textContent='元のソースが変わりました。コード入力をクリアしてから再編集してください。';return}try{const next=codeCandidate(source,$('code').value);validateInput(next);commitChange(next,group,null,true);pageState=null;trusted=false;render('コードを反映しました。プレビューを再読み込みし、資料のJSを停止しました。',true);$('codeStatus').textContent='コードを反映しました（資料のJSは停止）。'}catch(err){$('codeStatus').textContent='反映できません：'+err.message;refreshEditState()}}
+// The existing page signature checks parent, count, order of IDs and classes.
+// Anonymous slides can still trade places under an identical signature.
+function codePageMatches(doc){
+ if(!pageState)return true;
+ const pages=doc.querySelectorAll('.slide'),i=pageState.index;
+ if(pages.length!==pageState.count)return false;
+ if(pages[i].id)return true; // startPreview also requires an identical signature.
+ const before=parse(source).querySelectorAll('.slide');
+ return before.length===pages.length&&Array.from(before).every((p,j)=>j===i||p.isEqualNode(pages[j]));
+}
+function applyCode(group=null){
+ cancelCode();
+ if(editingBlocked()||designDirty()||pending||codeComposing||textDirty()||tableDirty()||tableComposing)return;
+ if(!codeDirty())return;
+ if(codeBase!==source){$('codeStatus').textContent='元のソースが変わりました。コード入力をクリアしてから再編集してください。';return}
+ const box=$('code'),{scrollTop,scrollLeft,selectionStart,selectionEnd,selectionDirection}=box;
+ try{
+  const next=codeCandidate(source,box.value),doc=validateInput(next);
+  const matched=codePageMatches(doc),position=!trusted&&matched?previewScroll:null;
+  commitChange(next,group,null,true);
+  if(!matched)pageState=null;
+  trusted=false;
+  render('コードを反映しました。プレビューを再読み込みし、資料のJSを停止しました。'+
+    (matched?'':' ページの対応が不明なため初期表示に戻しました。'),true,position);
+  $('codeStatus').textContent='コードを反映しました（資料のJSは停止）。'}catch(err){$('codeStatus').textContent='反映できません：'+err.message;refreshEditState()}
+ finally{
+  // Do not steal focus from the Apply button, or defer and overwrite subsequent input.
+  if(box.selectionStart!==selectionStart||box.selectionEnd!==selectionEnd||box.selectionDirection!==selectionDirection)
+   box.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
+  box.scrollTop=scrollTop;box.scrollLeft=scrollLeft;
+ }
+}
 function findCode(direction){const box=$('code'),q=$('codeSearch').value;if(!q){$('codeStatus').textContent='検索する文字列を入力してください。';return}const v=box.value;let at=direction>0?v.indexOf(q,box.selectionEnd):box.selectionStart>0?v.lastIndexOf(q,box.selectionStart-1):-1;if(at<0)at=direction>0?v.indexOf(q):v.lastIndexOf(q);if(at<0){$('codeStatus').textContent='一致する文字列がありません。';return}box.focus();box.setSelectionRange(at,at+q.length);const line=v.slice(0,at).split('\n').length;box.scrollTop=Math.max(0,(line-3)*parseFloat(getComputedStyle(box).lineHeight||'16')||0);$('codeStatus').textContent=line+'行目に一致（文字列の完全一致）。'}
  function showSelectedCode(){
   if(!selected||pending||draftDirty())return;
@@ -2606,7 +2637,7 @@ function discardOK(){return (source===saved&&!draftDirty())||confirm('原本と�
   return '';
  }
  // File, clipboard text and code input share the same compatibility checks.
-function validateInput(s){checkHtmlSize(s);if(!s.trim())throw Error('HTMLソースを入力してください。');if(s.includes('\0'))throw Error('NUL文字を含むファイルは未対応です。');const doc=parse(s),charset=doc.querySelector('meta[charset]')?.getAttribute('charset');const content=doc.querySelector('meta[http-equiv="content-type" i]')?.getAttribute('content')||'';if((charset&&!/^utf-?8$/i.test(charset.trim()))||(/charset\s*=/i.test(content)&&! /charset\s*=\s*["']?utf-?8\b/i.test(content)))throw Error('UTF-8以外の文字コード宣言は未対応です。');if(!isHtmlDocument(s,doc))throw Error('自己完結したHTML資料を入力してください。文書構造を確認してください。');}
+function validateInput(s){checkHtmlSize(s);if(!s.trim())throw Error('HTMLソースを入力してください。');if(s.includes('\0'))throw Error('NUL文字を含むファイルは未対応です。');const doc=parse(s),charset=doc.querySelector('meta[charset]')?.getAttribute('charset');const content=doc.querySelector('meta[http-equiv="content-type" i]')?.getAttribute('content')||'';if((charset&&!/^utf-?8$/i.test(charset.trim()))||(/charset\s*=/i.test(content)&&! /charset\s*=\s*["']?utf-?8\b/i.test(content)))throw Error('UTF-8以外の文字コード宣言は未対応です。');if(!isHtmlDocument(s,doc))throw Error('自己完結したHTML資料を入力してください。文書構造を確認してください。');return doc}
 function acceptInput(s,inputName){editHistory.clear();pageState=null;source=original=saved=s;name=inputName;trusted=false;$('codeLive').checked=false;render();armAutoFit()}
 async function loadFile(file){
  if(!file||pending||pageRequest)return;
